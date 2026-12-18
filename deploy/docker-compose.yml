@@ -138,6 +138,21 @@ services:
       - SECURITY_URL_ALLOWLIST_UPSTREAM_HOSTS=${SECURITY_URL_ALLOWLIST_UPSTREAM_HOSTS:-}
 
       # =======================================================================
+      # Dashboard Aggregation (backfill needed to roll up migrated history)
+      # =======================================================================
+      - DASHBOARD_AGGREGATION_BACKFILL_ENABLED=${DASHBOARD_AGGREGATION_BACKFILL_ENABLED:-false}
+      - DASHBOARD_AGGREGATION_BACKFILL_MAX_DAYS=${DASHBOARD_AGGREGATION_BACKFILL_MAX_DAYS:-31}
+
+      # =======================================================================
+      # Anthropic 5h subscription-window auto-pause (custom build)
+      # Utilization (0-1) at which Claude OAuth accounts are unscheduled until the
+      # 5h window resets, to avoid spending pay-as-you-go credit past the quota.
+      # 1.0 = pause exactly at 100%; 0 = disable. Per-account overrides via account
+      # Extra: auto_pause_5h_disabled / auto_pause_5h_threshold.
+      # =======================================================================
+      - ANTHROPIC_AUTO_PAUSE_5H_THRESHOLD=${ANTHROPIC_AUTO_PAUSE_5H_THRESHOLD:-1.0}
+
+      # =======================================================================
       # Update Configuration (在线更新配置)
       # =======================================================================
       # Proxy for accessing GitHub (online updates + pricing data)

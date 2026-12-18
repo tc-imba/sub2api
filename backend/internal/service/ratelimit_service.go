@@ -1666,6 +1666,10 @@ func (s *RateLimitService) UpdateSessionWindow(ctx context.Context, account *Acc
 	if utilStr := headers.Get("anthropic-ratelimit-unified-5h-utilization"); utilStr != "" {
 		if util, err := strconv.ParseFloat(utilStr, 64); err == nil {
 			extraUpdates["session_window_utilization"] = util
+			// Proactive 5h auto-pause: with pay-as-you-go credit Anthropic keeps
+			// serving past the included quota without a 429, so stop scheduling this
+			// account now (until the window resets) to avoid silently spending credit.
+			s.maybeAutoPauseAnthropic5h(ctx, account, util, headers)
 		}
 	}
 	// 7d utilization（0-1 小数）

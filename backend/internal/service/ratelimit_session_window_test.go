@@ -17,6 +17,12 @@ type sessionWindowMockRepo struct {
 	sessionWindowCalls []swCall
 	updateExtraCalls   []ueCall
 	clearRateLimitIDs  []int64
+	rateLimitedCalls   []rlCall
+}
+
+type rlCall struct {
+	ID      int64
+	ResetAt time.Time
 }
 
 var _ AccountRepository = (*sessionWindowMockRepo)(nil)
@@ -140,8 +146,9 @@ func (m *sessionWindowMockRepo) ListSchedulableUngroupedByPlatform(context.Conte
 func (m *sessionWindowMockRepo) ListSchedulableUngroupedByPlatforms(context.Context, []string) ([]Account, error) {
 	panic("unexpected")
 }
-func (m *sessionWindowMockRepo) SetRateLimited(context.Context, int64, time.Time) error {
-	panic("unexpected")
+func (m *sessionWindowMockRepo) SetRateLimited(_ context.Context, id int64, resetAt time.Time) error {
+	m.rateLimitedCalls = append(m.rateLimitedCalls, rlCall{ID: id, ResetAt: resetAt})
+	return nil
 }
 func (m *sessionWindowMockRepo) SetModelRateLimit(context.Context, int64, string, time.Time, ...string) error {
 	panic("unexpected")
@@ -204,6 +211,66 @@ func TestUpdateSessionWindow_UsesResetHeader(t *testing.T) {
 	}
 	if call.Status != "allowed" {
 		t.Errorf("expected status 'allowed', got %q", call.Status)
+	}
+}
+
+func TestUpdateSessionWindow_AutoPausesAnthropic5hAtCap(t *testing.T) {
+	resetUnix := time.Now().Add(3 * time.Hour).Unix()
+	wantEnd := time.Unix(resetUnix, 0)
+
+	repo := &sessionWindowMockRepo{}
+	svc := newRateLimitServiceForTest(repo)
+
+	account := &Account{ID: 7, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
+	headers := http.Header{}
+	headers.Set("anthropic-ratelimit-unified-5h-status", "allowed")
+	headers.Set("anthropic-ratelimit-unified-5h-reset", fmt.Sprintf("%d", resetUnix))
+	headers.Set("anthropic-ratelimit-unified-5h-utilization", "1.0")
+
+	svc.UpdateSessionWindow(context.Background(), account, headers)
+
+	if len(repo.rateLimitedCalls) != 1 {
+		t.Fatalf("expected 1 SetRateLimited call at 100%% util, got %d", len(repo.rateLimitedCalls))
+	}
+	if !repo.rateLimitedCalls[0].ResetAt.Equal(wantEnd) {
+		t.Errorf("expected rate-limit until window end %v, got %v", wantEnd, repo.rateLimitedCalls[0].ResetAt)
+	}
+}
+
+func TestUpdateSessionWindow_NoAutoPauseBelowCap(t *testing.T) {
+	resetUnix := time.Now().Add(3 * time.Hour).Unix()
+	repo := &sessionWindowMockRepo{}
+	svc := newRateLimitServiceForTest(repo)
+
+	account := &Account{ID: 7, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
+	headers := http.Header{}
+	headers.Set("anthropic-ratelimit-unified-5h-status", "allowed")
+	headers.Set("anthropic-ratelimit-unified-5h-reset", fmt.Sprintf("%d", resetUnix))
+	headers.Set("anthropic-ratelimit-unified-5h-utilization", "0.5")
+
+	svc.UpdateSessionWindow(context.Background(), account, headers)
+
+	if len(repo.rateLimitedCalls) != 0 {
+		t.Fatalf("expected no SetRateLimited below cap, got %d", len(repo.rateLimitedCalls))
+	}
+}
+
+func TestUpdateSessionWindow_NoAutoPauseForNonAnthropic(t *testing.T) {
+	resetUnix := time.Now().Add(3 * time.Hour).Unix()
+	repo := &sessionWindowMockRepo{}
+	svc := newRateLimitServiceForTest(repo)
+
+	// OpenAI account: the Anthropic 5h auto-pause must not apply.
+	account := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	headers := http.Header{}
+	headers.Set("anthropic-ratelimit-unified-5h-status", "allowed")
+	headers.Set("anthropic-ratelimit-unified-5h-reset", fmt.Sprintf("%d", resetUnix))
+	headers.Set("anthropic-ratelimit-unified-5h-utilization", "1.0")
+
+	svc.UpdateSessionWindow(context.Background(), account, headers)
+
+	if len(repo.rateLimitedCalls) != 0 {
+		t.Fatalf("expected no SetRateLimited for non-anthropic, got %d", len(repo.rateLimitedCalls))
 	}
 }
 
