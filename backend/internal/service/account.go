@@ -151,6 +151,13 @@ func (a *Account) IsSchedulable() bool {
 	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {
 		return false
 	}
+	// Anthropic OAuth: proactively unschedule once the 5h subscription window hits
+	// the utilization cap. Pay-as-you-go credit lets Anthropic keep serving past the
+	// included quota WITHOUT a 429, so the reactive RateLimitResetAt path never fires;
+	// this stops the account at the cap to avoid spending credit until the window resets.
+	if a.shouldAutoPauseAnthropic5h(now) {
+		return false
+	}
 	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
 		return false
 	}
